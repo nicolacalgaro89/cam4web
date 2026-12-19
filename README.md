@@ -75,7 +75,7 @@ sudo journalctl -u cam4web-agent -f
 
 Impostare URL HTTPS, token, ID camera e intervallo nell'env. Il file deve essere leggibile da root: systemd passa le variabili al processo. Assicurarsi che script e cartelle in `/opt/cam4web` siano leggibili dall'utente `cam4web`. I gruppi `video` e `render` devono esistere sul sistema. Per applicare modifiche: `sudo systemctl restart cam4web-agent`.
 
-L'agente usa solo la libreria standard Python e acquisisce JPEG 1280×720 di default. Prima dell'invio salva su microSD il primo scatto per ogni ora UTC: massimo 24 campioni, con scadenza dopo 24 ore. Se la rete manca, continua ad acquisire all'intervallo configurato; i timeout di acquisizione/invio possono allungare un ciclo. Gli scatti intermedi non vengono conservati.
+L'agente, con filtro colore disattivato, usa solo la libreria standard Python e acquisisce JPEG 1280×720 di default. Prima dell'invio salva su microSD il primo scatto per ogni ora UTC: massimo 24 campioni, con scadenza dopo 24 ore. Se la rete manca, continua ad acquisire all'intervallo configurato; i timeout di acquisizione/invio possono allungare un ciclo. Gli scatti intermedi non vengono conservati.
 
 Quando torna la rete, invia prima la foto corrente e poi fino a quattro campioni arretrati per ciclo, dal più vecchio. Una foto viene rimossa dalla coda solo dopo risposta positiva del server. Se l'invio si interrompe, riprende al ciclo successivo; la coda sopravvive al riavvio del processo o del Raspberry. Un'interruzione tra risposta del server e conferma locale può causare un reinvio; il server conserva comunque un solo campione per ora. I campioni già scaduti vengono eliminati senza invio. Non può recuperare immagini perse prima dell'installazione di questa versione, durante lo spegnimento del Raspberry o in caso di errore della camera.
 
@@ -93,6 +93,31 @@ sudo journalctl -u cam4web-agent -f
 ```
 
 Non occorre modificare il token o reinstallare dipendenze. Nei log `Current image uploaded` indica lo scatto corrente e `Hourly image recovered` un campione recuperato dalla coda. Camera e permessi hardware restano da verificare sul dispositivo reale.
+
+## Filtro software opzionale per camere NoIR
+
+La NoIR vede anche infrarossi; di notte serve comunque luce, eventualmente da un illuminatore IR. In luce diurna la vegetazione può apparire magenta. Il filtro software attenua selettivamente viola/rosa, lasciando invariati gli altri colori prima della ricodifica JPEG. Non recupera il verde originale e modifica anche oggetti realmente viola/rosa. Il risultato è una vegetazione più neutra, tendente al grigio. Nessun servizio AI o NumPy: usa Pillow con operazioni vettoriali sull'immagine. Nella prova sul Raspberry del progetto, a 1280×720 la mediana di cinque elaborazioni è stata circa 237 ms, includendo lettura e ricodifica JPEG (Pillow 13, intensità 0.85); il tempo dipende da hardware, immagine e versione della libreria.
+
+Per confrontare intensità diverse su una foto, senza modificare il servizio né inviare immagini:
+
+```bash
+# Sul Raspberry, se Pillow non è installato:
+sudo apt install python3-pil
+python3 /opt/cam4web/scripts/preview_filter.py /tmp/prova-colori.jpg \
+  --output-dir /tmp/cam4web-filter-preview
+```
+
+La cartella contiene `comparison.jpg` e i singoli risultati con riduzione 0%, 50%, 85% e 100%. Per la prova locale usare `.venv/bin/python scripts/preview_filter.py ...`.
+
+Per attivare il filtro nell'agente, dopo aver aggiornato il codice, aggiungere a `/etc/cam4web-agent.env`:
+
+```ini
+CAM4WEB_MAGENTA_REDUCTION=0.85
+```
+
+In alternativa, da una copia aggiornata del progetto fuori da `/opt/cam4web`, `sudo bash scripts/install_pi_filter.sh` installa Pillow se necessario, verifica il filtro, salva un backup in `/var/backups`, aggiorna i due file dell'agente e riavvia il servizio. Questo installer abilita il valore `0.85` tramite `/etc/cam4web-filter.env`, caricato dopo il file principale da un override systemd. Se si usa l'installer, modificare quel file per regolare il filtro o disattivarlo: ha precedenza su `/etc/cam4web-agent.env`.
+
+Riavviare con `sudo systemctl restart cam4web-agent`. Il valore deve essere tra `0` (disattivato, nessuna dipendenza aggiuntiva o ricodifica) e `1` (massima attenuazione). Il filtro opera sui nuovi scatti, prima del salvataggio nella coda offline e dell'invio; gli arretrati esistenti restano come acquisiti. Non modifica automaticamente i parametri di acquisizione o la modalità notte. Per disattivarlo impostare `0` e riavviare. Serve il nuovo file `agent/color_filter.py` accanto allo script dell'agente.
 
 ## Contratto API
 

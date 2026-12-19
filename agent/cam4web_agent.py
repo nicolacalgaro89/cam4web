@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Raspberry agent: standard library only; camera capture uses rpicam-still."""
+"""Raspberry agent: rpicam-still capture, optional Pillow colour filter."""
 
 import argparse
 import hashlib
@@ -16,6 +16,11 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
+
+if __package__:
+    from .color_filter import filter_jpeg, validate_strength
+else:
+    from color_filter import filter_jpeg, validate_strength
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +136,21 @@ def main():
         parser.error(
             "Interval, width and height must be positive (interval >= 1 second)"
         )
+    try:
+        magenta_reduction = validate_strength(
+            float(os.getenv("CAM4WEB_MAGENTA_REDUCTION", "0"))
+        )
+    except ValueError as error:
+        parser.error(str(error))
+    if magenta_reduction:
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            parser.error(
+                "The colour filter requires Pillow: sudo apt install python3-pil"
+            )
+    if magenta_reduction:
+        logger.info("Magenta reduction enabled: %.0f%%", magenta_reduction * 100)
     command = shutil.which("rpicam-still") or shutil.which("libcamera-still")
     if not args.image and not command:
         parser.error("Install rpicam-apps-lite or provide --image test.jpg")
@@ -165,6 +185,7 @@ def main():
                     )
                     jpeg = path.read_bytes()
             captured = datetime.now(timezone.utc).isoformat()
+            jpeg = filter_jpeg(jpeg, magenta_reduction)
             deliver(queue, url, camera, token, jpeg, captured)
         except (OSError, URLError, subprocess.SubprocessError) as error:
             # Do not log request headers or token-bearing URLs.
